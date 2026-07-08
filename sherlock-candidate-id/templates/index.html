@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Sherlock — Candidate Identification Demo</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+</head>
+<body>
+  <header>
+    <h1>🔍 Sherlock — Real-Time Candidate Identification</h1>
+    <p class="subtitle">Weighted evidence fusion across metadata, behavioral, and conversational signals</p>
+  </header>
+
+  <main>
+    <section class="controls">
+      <label for="scenario-select">Scenario:</label>
+      <select id="scenario-select">
+        {% for s in scenarios %}
+          <option value="{{ s.id }}">{{ s.id.replace('_',' ')|title }}</option>
+        {% endfor %}
+      </select>
+      <button id="run-btn">▶ Run Scenario</button>
+      <span id="scenario-desc" class="desc"></span>
+    </section>
+
+    <section class="dashboard">
+      <div class="panel">
+        <h2>Live Confidence</h2>
+        <div id="confidence-bars"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Explanation Log</h2>
+        <div id="explanation-log"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const socket = io();
+    const scenarioSelect = document.getElementById("scenario-select");
+    const runBtn = document.getElementById("run-btn");
+    const descEl = document.getElementById("scenario-desc");
+    const barsEl = document.getElementById("confidence-bars");
+    const logEl = document.getElementById("explanation-log");
+
+    const descriptions = {{ scenarios|tojson }};
+    function updateDesc() {
+      const found = descriptions.find(s => s.id === scenarioSelect.value);
+      descEl.textContent = found ? found.description : "";
+    }
+    scenarioSelect.addEventListener("change", updateDesc);
+    updateDesc();
+
+    let participantNames = {};
+
+    runBtn.addEventListener("click", () => {
+      barsEl.innerHTML = "";
+      logEl.innerHTML = "";
+      socket.emit("run_scenario", { scenario_id: scenarioSelect.value, speed: 8 });
+    });
+
+    socket.on("scenario_started", (data) => {
+      participantNames = {};
+      data.participants.forEach(p => participantNames[p.id] = p.name);
+      barsEl.innerHTML = data.participants.map(p => `
+        <div class="bar-row" id="row-${p.id}">
+          <div class="bar-label" id="label-${p.id}">${p.name}</div>
+          <div class="bar-track"><div class="bar-fill" id="fill-${p.id}" style="width:0%"></div></div>
+          <div class="bar-pct" id="pct-${p.id}">0%</div>
+        </div>
+      `).join("");
+    });
+
+    socket.on("confidence_update", (data) => {
+      Object.entries(data.confidence).forEach(([pid, conf]) => {
+        const pct = (conf * 100).toFixed(1);
+        const fill = document.getElementById(`fill-${pid}`);
+        const pctEl = document.getElementById(`pct-${pid}`);
+        const label = document.getElementById(`label-${pid}`);
+        if (fill) fill.style.width = pct + "%";
+        if (pctEl) pctEl.textContent = pct + "%";
+        if (label && data.names[pid]) label.textContent = data.names[pid];
+
+        const row = document.getElementById(`row-${pid}`);
+        if (row) {
+          row.classList.remove("confirmed", "likely");
+          if (pid === data.top_participant) {
+            if (data.state === "CONFIRMED") row.classList.add("confirmed");
+            else if (data.state === "LIKELY") row.classList.add("likely");
+          }
+        }
+      });
+
+      const entry = document.createElement("div");
+      entry.className = "log-entry " + data.state.toLowerCase();
+      entry.innerHTML = `<span class="log-time">t=${data.timestamp.toFixed(1)}s</span> ` +
+                         `<span class="log-state">[${data.state}]</span> ${data.explanation}`;
+      logEl.prepend(entry);
+    });
+
+    socket.on("scenario_finished", () => {
+      const entry = document.createElement("div");
+      entry.className = "log-entry finished";
+      entry.textContent = "✅ Scenario finished.";
+      logEl.prepend(entry);
+    });
+  </script>
+</body>
+</html>
